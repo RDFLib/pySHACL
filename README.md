@@ -153,7 +153,7 @@ optional arguments:
                         Server. Same as `pyshacl_server`.
 ```
 
-### Values passed to SHACL-JS
+## Values passed to SHACL-JS
 
 With SHACL-JS enabled, the arguments passed to your functions represent RDF
 terms. For a literal, access its lexical string with `.lex`; a literal object
