@@ -153,6 +153,18 @@ optional arguments:
                         Server. Same as `pyshacl_server`.
 ```
 
+### Values passed to SHACL-JS
+
+With SHACL-JS enabled, the arguments passed to your functions represent RDF
+terms. For a literal, access its lexical string with `.lex`; a literal object
+does not have a JavaScript string's `.length` property. For example:
+
+```javascript
+function nonEmptyLiteral($value) {
+    return $value.isLiteral() && $value.lex.length > 0;
+}
+```
+
 ## Python Module Use
 For basic use of this module, you can just call the `validate` function of the `pyshacl` module like this:
 
