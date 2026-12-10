@@ -72,3 +72,22 @@ def test_full_mixin_preserves_graph_abstraction(monkeypatch, dataset, inplace):
     assert (EX.a, RDF.type, EX.C) in target
     assert (EX.source, EX.value, Literal("ontology")) in target
     assert ((EX.source, EX.value, Literal("ontology")) in data_graph) is inplace
+
+
+@pytest.mark.parametrize("full_mixin", [False, True], ids=["inoculate", "full-mixin"])
+def test_mix_in_does_not_mutate_locked_context_source(monkeypatch, full_mixin):
+    monkeypatch.setattr(validator_module, "USE_FULL_MIXIN", full_mixin)
+    data = Dataset()
+    data.graph(EX.data).add((EX.a, RDF.type, EX.C))
+    original = set(data.quads())
+    ontology = Graph()
+    ontology.add((EX.C, RDFS.subClassOf, EX.D))
+    ontology.add((EX.D, RDF.type, RDFS.Class))
+    wrapper = DataGraph.from_rdflib(data).with_locked_context(EX.data)
+    validator = Validator(wrapper, shacl_graph=Graph(), ont_graph=ontology, options={"inplace": False})
+
+    mixed = validator.mix_in_ontology()
+
+    assert set(data.quads()) == original
+    assert (EX.a, RDF.type, EX.C) in mixed
+    assert (EX.D, RDF.type, RDFS.Class) in mixed

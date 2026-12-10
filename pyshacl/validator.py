@@ -160,7 +160,8 @@ class Validator(PySHACLRunType):
         if USE_FULL_MIXIN:
             to_graph = self.data_graph if self.inplace else self.data_graph.clone()
             if self.data_graph_is_multigraph:
-                return mix_datasets(self.data_graph, self.ont_graph, to_graph)
+                # to_graph already holds the data, so use it as the base too and avoid copying it again.
+                return mix_datasets(to_graph, self.ont_graph, to_graph)
             # DataGraph inherits Dataset even when it wraps a single Graph.
             # Copy the ontology's union without changing the data graph's type.
             for prefix, namespace in self.ont_graph.namespace_manager.namespaces():

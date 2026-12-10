@@ -228,7 +228,14 @@ class RdfLibDataGraph(DataGraph):
         from .rdfutil.clone import clone_graph
 
         new_impl = clone_graph(self.impl, destination, identifier)
-        return RdfLibDataGraph(new_impl.store, new_impl, self.locked_context)
+        # A locked context must point into the clone, otherwise writes reach the source graph.
+        locked_context = self.locked_context
+        if locked_context is not None:
+            if isinstance(new_impl, rdf_Dataset):
+                locked_context = new_impl.get_context(locked_context.identifier)
+            else:
+                locked_context = new_impl
+        return RdfLibDataGraph(new_impl.store, new_impl, locked_context)
 
     @property
     def default_graph(self) -> rdf_Graph:
