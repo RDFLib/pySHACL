@@ -83,7 +83,6 @@ class MinExclusiveConstraintComponent(ConstraintComponent):
         reports = []
         non_conformant = False
         assert isinstance(m_val, rdflib.Literal)
-        min_is_string = isinstance(m_val.value, str)
         for f, value_nodes in f_v_dict.items():
             for v in value_nodes:
                 flag = False
@@ -94,18 +93,11 @@ class MinExclusiveConstraintComponent(ConstraintComponent):
                     # TODO: Don't know if URIRefs can be compared here
                     pass
                 elif isinstance(v, rdflib.Literal):
-                    v_is_string = isinstance(v.value, str)
-                    if min_is_string and not v_is_string:
-                        pass
-                    elif v_is_string and not min_is_string:
-                        pass
-                    else:
-                        try:
-                            # pass if v > m_val
-                            cmp = compare_literal(v, m_val)
-                            flag = cmp > 0
-                        except (TypeError, NotImplementedError):
-                            flag = False
+                    try:
+                        cmp = compare_literal(v, m_val)
+                        flag = cmp > 0
+                    except (TypeError, NotImplementedError):
+                        flag = False
                 else:
                     raise ReportableRuntimeError("Not sure how to compare anything else.")
                 if not flag:
@@ -173,7 +165,6 @@ class MinInclusiveConstraintComponent(ConstraintComponent):
         reports = []
         non_conformant = False
         assert isinstance(m_val, rdflib.Literal)
-        min_is_string = isinstance(m_val.value, str)
         for f, value_nodes in f_v_dict.items():
             for v in value_nodes:
                 flag = False
@@ -184,18 +175,11 @@ class MinInclusiveConstraintComponent(ConstraintComponent):
                     # TODO: Don't know if URIRefs can be compared here
                     pass
                 elif isinstance(v, rdflib.Literal):
-                    v_is_string = isinstance(v.value, str)
-                    if min_is_string and not v_is_string:
-                        pass
-                    elif v_is_string and not min_is_string:
-                        pass
-                    else:
-                        try:
-                            # pass if v >= m_val
-                            cmp = compare_literal(v, m_val)
-                            flag = cmp >= 0
-                        except (TypeError, NotImplementedError):
-                            flag = False
+                    try:
+                        cmp = compare_literal(v, m_val)
+                        flag = cmp >= 0
+                    except (TypeError, NotImplementedError):
+                        flag = False
                 else:
                     raise ReportableRuntimeError("Not sure how to compare anything else.")
                 if not flag:
@@ -263,7 +247,6 @@ class MaxExclusiveConstraintComponent(ConstraintComponent):
         reports = []
         non_conformant = False
         assert isinstance(m_val, rdflib.Literal)
-        max_is_string = isinstance(m_val.value, str)
         for f, value_nodes in f_v_dict.items():
             for v in value_nodes:
                 flag = False
@@ -274,18 +257,11 @@ class MaxExclusiveConstraintComponent(ConstraintComponent):
                     # TODO: Don't know if URIRefs can be compared here
                     pass
                 elif isinstance(v, rdflib.Literal):
-                    v_is_string = isinstance(v.value, str)
-                    if max_is_string and not v_is_string:
-                        pass
-                    elif v_is_string and not max_is_string:
-                        pass
-                    else:
-                        try:
-                            # pass if v < m_val
-                            cmp = compare_literal(v, m_val)
-                            flag = cmp < 0
-                        except (TypeError, NotImplementedError):
-                            flag = False
+                    try:
+                        cmp = compare_literal(v, m_val)
+                        flag = cmp < 0
+                    except (TypeError, NotImplementedError):
+                        flag = False
                 else:
                     raise ReportableRuntimeError("Not sure how to compare anything else.")
                 if not flag:
@@ -353,7 +329,6 @@ class MaxInclusiveConstraintComponent(ConstraintComponent):
         reports = []
         non_conformant = False
         assert isinstance(m_val, rdflib.Literal)
-        max_is_string = isinstance(m_val.value, str)
         for f, value_nodes in f_v_dict.items():
             for v in value_nodes:
                 flag = False
@@ -364,18 +339,11 @@ class MaxInclusiveConstraintComponent(ConstraintComponent):
                     # TODO: Don't know if URIRefs can be compared here
                     pass
                 elif isinstance(v, rdflib.Literal):
-                    v_is_string = isinstance(v.value, str)
-                    if max_is_string and not v_is_string:
-                        pass
-                    elif v_is_string and not max_is_string:
-                        pass
-                    else:
-                        try:
-                            # pass if v <= m_val
-                            cmp = compare_literal(v, m_val)
-                            flag = cmp <= 0
-                        except (TypeError, NotImplementedError):
-                            flag = False
+                    try:
+                        cmp = compare_literal(v, m_val)
+                        flag = cmp <= 0
+                    except (TypeError, NotImplementedError):
+                        flag = False
                 else:
                     raise ReportableRuntimeError("Not sure how to compare anything else.")
                 if not flag:
