@@ -213,6 +213,19 @@ class SHACLFunction(object):
             params = sorted(self.parameters, key=lambda x: x.localname)
         return params
 
+    def _sparql_argument_bindings(self, args):
+        # RDFLib has already evaluated the arguments. Looking them up in the
+        # context again would treat a blank node value as a variable.
+        if not args:
+            raise SPARQLError("Nothing given to SPARQLFunction.")
+        params = self.get_params_in_order()
+        num_params = len(params)
+        if len(args) > num_params:
+            raise SPARQLError("Too many parameters passed to SPARQLFunction.")
+        elif len(args) < num_params:
+            raise SPARQLError("Too few parameters passed to SPARQLFunction.")
+        return {param.localname: value for param, value in zip(params, args)}
+
     def get_optional_map(self):
         params = self.get_params_in_order()
         return [True if p.optional else False for p in params]
@@ -355,21 +368,10 @@ class SPARQLFunction(SHACLFunction):
         return ox_Literal(bool(results))
 
     def execute_from_sparql(self, e, ctx):
-        if not e.expr:
-            raise SPARQLError("Nothing given to SPARQLFunction.")
-        params = self.get_params_in_order()
-        num_params = len(params)
-        if len(e.expr) > num_params:
-            raise SPARQLError("Too many parameters passed to SPARQLFunction.")
-        elif len(e.expr) < num_params:
-            raise SPARQLError("Too few parameters passed to SPARQLFunction.")
         new_binds = ctx.ctx.initBindings.copy()
         new_binds.update(ctx.ctx.bindings)
         g = ctx.ctx.graph
-        for i, var in enumerate(e.expr):
-            var_val = ctx[var]
-            bind_name = params[i].localname
-            new_binds[bind_name] = var_val
+        new_binds.update(self._sparql_argument_bindings(e.expr))
         if self.ask:
             return self.execute_ask(g, new_binds)
         else:

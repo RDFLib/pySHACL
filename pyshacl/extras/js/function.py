@@ -6,8 +6,6 @@ import functools
 import typing
 from typing import Dict, Union
 
-from rdflib.plugins.sparql.sparql import SPARQLError
-
 from ...errors import ReportableRuntimeError
 from ...functions.shacl_function import SHACLFunction
 from ...graph_abstraction import has_oxigraph, to_ox, to_rdf
@@ -49,21 +47,10 @@ class JSFunction(SHACLFunction):
         return res
 
     def execute_from_sparql(self, e, ctx):
-        if not e.expr:
-            raise SPARQLError("Nothing given to SPARQLFunction.")
-        params = self.get_params_in_order()
-        num_params = len(params)
-        if len(e.expr) > num_params:
-            raise SPARQLError("Too many parameters passed to SPARQLFunction.")
-        elif len(e.expr) < num_params:
-            raise SPARQLError("Too few parameters passed to SPARQLFunction.")
         args_map = {str(var): val for var, val in ctx.ctx.initBindings.items()}
         args_map.update({str(var): val for var, val in ctx.ctx.bindings.items()})
         g = ctx.ctx.graph
-        for i, var in enumerate(e.expr):
-            var_val = ctx[var]
-            param_name = params[i].localname
-            args_map[param_name] = var_val
+        args_map.update(self._sparql_argument_bindings(e.expr))
         results = self.js_exe.execute(g, args_map, mode="function", return_type=self.rtype)
         res = results['_result']
         return res
