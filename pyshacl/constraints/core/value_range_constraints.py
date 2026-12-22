@@ -24,6 +24,14 @@ SH_MaxInclusiveConstraintComponent = SH.MaxInclusiveConstraintComponent
 SH_maxExclusive = SH.maxExclusive
 SH_maxInclusive = SH.maxInclusive
 
+_XSD_GREGORIAN_TYPES = (rdflib.XSD.gYear, rdflib.XSD.gYearMonth)
+
+
+def _is_string_literal(lit: rdflib.Literal) -> bool:
+    if lit.datatype in _XSD_GREGORIAN_TYPES:
+        return False
+    return isinstance(lit.value, str)
+
 
 class MinExclusiveConstraintComponent(ConstraintComponent):
     """
@@ -83,7 +91,7 @@ class MinExclusiveConstraintComponent(ConstraintComponent):
         reports = []
         non_conformant = False
         assert isinstance(m_val, rdflib.Literal)
-        min_is_string = isinstance(m_val.value, str)
+        min_is_string = _is_string_literal(m_val)
         for f, value_nodes in f_v_dict.items():
             for v in value_nodes:
                 flag = False
@@ -94,7 +102,7 @@ class MinExclusiveConstraintComponent(ConstraintComponent):
                     # TODO: Don't know if URIRefs can be compared here
                     pass
                 elif isinstance(v, rdflib.Literal):
-                    v_is_string = isinstance(v.value, str)
+                    v_is_string = _is_string_literal(v)
                     if min_is_string and not v_is_string:
                         pass
                     elif v_is_string and not min_is_string:
@@ -173,7 +181,7 @@ class MinInclusiveConstraintComponent(ConstraintComponent):
         reports = []
         non_conformant = False
         assert isinstance(m_val, rdflib.Literal)
-        min_is_string = isinstance(m_val.value, str)
+        min_is_string = _is_string_literal(m_val)
         for f, value_nodes in f_v_dict.items():
             for v in value_nodes:
                 flag = False
@@ -184,7 +192,7 @@ class MinInclusiveConstraintComponent(ConstraintComponent):
                     # TODO: Don't know if URIRefs can be compared here
                     pass
                 elif isinstance(v, rdflib.Literal):
-                    v_is_string = isinstance(v.value, str)
+                    v_is_string = _is_string_literal(v)
                     if min_is_string and not v_is_string:
                         pass
                     elif v_is_string and not min_is_string:
@@ -263,7 +271,7 @@ class MaxExclusiveConstraintComponent(ConstraintComponent):
         reports = []
         non_conformant = False
         assert isinstance(m_val, rdflib.Literal)
-        max_is_string = isinstance(m_val.value, str)
+        max_is_string = _is_string_literal(m_val)
         for f, value_nodes in f_v_dict.items():
             for v in value_nodes:
                 flag = False
@@ -274,7 +282,7 @@ class MaxExclusiveConstraintComponent(ConstraintComponent):
                     # TODO: Don't know if URIRefs can be compared here
                     pass
                 elif isinstance(v, rdflib.Literal):
-                    v_is_string = isinstance(v.value, str)
+                    v_is_string = _is_string_literal(v)
                     if max_is_string and not v_is_string:
                         pass
                     elif v_is_string and not max_is_string:
@@ -353,7 +361,7 @@ class MaxInclusiveConstraintComponent(ConstraintComponent):
         reports = []
         non_conformant = False
         assert isinstance(m_val, rdflib.Literal)
-        max_is_string = isinstance(m_val.value, str)
+        max_is_string = _is_string_literal(m_val)
         for f, value_nodes in f_v_dict.items():
             for v in value_nodes:
                 flag = False
@@ -364,7 +372,7 @@ class MaxInclusiveConstraintComponent(ConstraintComponent):
                     # TODO: Don't know if URIRefs can be compared here
                     pass
                 elif isinstance(v, rdflib.Literal):
-                    v_is_string = isinstance(v.value, str)
+                    v_is_string = _is_string_literal(v)
                     if max_is_string and not v_is_string:
                         pass
                     elif v_is_string and not max_is_string:
