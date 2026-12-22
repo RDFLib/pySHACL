@@ -240,6 +240,61 @@ parser.add_argument(
 # parser.add_argument('-h', '--help', action="help", help='Show this help text.')
 
 
+def _close_data_files(data_files: List[BufferedReader]) -> None:
+    for data_file in data_files:
+        try:
+            data_file.close()
+        except Exception as e:
+            sys.stderr.write("Error closing data file:\n")
+            sys.stderr.write(str(e))
+    data_files.clear()
+
+
+def _handle_cli_exception(exc: BaseException, args) -> int:
+    if isinstance(exc, ValidationFailure):
+        args.output.write("Validator generated a Validation Failure result:\n")
+        args.output.write(str(exc.message))
+        args.output.write("\n")
+        return 1
+    if isinstance(exc, ShapeLoadError):
+        sys.stderr.write("Validator encountered a Shape Load Error:\n")
+        sys.stderr.write(str(exc))
+        sys.stderr.write("\n")
+        return 2
+    if isinstance(exc, ConstraintLoadError):
+        sys.stderr.write("Validator encountered a Constraint Load Error:\n")
+        sys.stderr.write(str(exc))
+        sys.stderr.write("\n")
+        return 2
+    if isinstance(exc, RuleLoadError):
+        sys.stderr.write("Validator encountered a Rule Load Error:\n")
+        sys.stderr.write(str(exc))
+        sys.stderr.write("\n")
+        return 2
+    if isinstance(exc, ReportableRuntimeError):
+        sys.stderr.write("Validator encountered a Runtime Error:\n")
+        sys.stderr.write(str(exc.message))
+        sys.stderr.write("\nIf you believe this is a bug in pyshacl, open an Issue on the pyshacl github page.\n")
+        return 2
+    if isinstance(exc, NotImplementedError):
+        sys.stderr.write("Validator feature is not implemented:\n")
+        if len(exc.args) > 0:
+            sys.stderr.write(str(exc.args[0]))
+        else:
+            sys.stderr.write("No message provided.")
+        sys.stderr.write("\nIf your use-case requires this feature, open an Issue on the pyshacl github page.\n")
+        return 3
+    if isinstance(exc, RuntimeError):
+        import traceback
+
+        traceback.print_tb(exc.__traceback__)
+        sys.stderr.write(
+            "\n\nValidator encountered a Runtime Error. Please report this to the PySHACL issue tracker.\n"
+        )
+        return 2
+    raise exc
+
+
 def main(prog: Union[str, None] = None) -> None:
     if prog is not None and len(prog) > 0:
         parser.prog = prog
@@ -282,9 +337,11 @@ def main(prog: Union[str, None] = None) -> None:
             try:
                 data_file = open(data_path, 'rb')
             except FileNotFoundError:
+                _close_data_files(data_files)
                 sys.stderr.write('Input Error. DataGraph file not found.\n')
                 sys.exit(1)
             except PermissionError:
+                _close_data_files(data_files)
                 sys.stderr.write('Input Error. DataGraph file not readable.\n')
                 sys.exit(1)
             else:
@@ -348,70 +405,37 @@ def main(prog: Union[str, None] = None) -> None:
             is_conform, v_graph, v_text = validate(data_graph, **validator_kwargs)
             if isinstance(v_graph, BaseException):
                 raise v_graph
-    except ValidationFailure as vf:
-        args.output.write("Validator generated a Validation Failure result:\n")
-        args.output.write(str(vf.message))
-        args.output.write("\n")
-        exit_code = 1
-    except ShapeLoadError as sle:
-        sys.stderr.write("Validator encountered a Shape Load Error:\n")
-        sys.stderr.write(str(sle))
-        exit_code = 2
-    except ConstraintLoadError as cle:
-        sys.stderr.write("Validator encountered a Constraint Load Error:\n")
-        sys.stderr.write(str(cle))
-        exit_code = 2
-    except RuleLoadError as rle:
-        sys.stderr.write("Validator encountered a Rule Load Error:\n")
-        sys.stderr.write(str(rle))
-        exit_code = 2
-    except ReportableRuntimeError as rre:
-        sys.stderr.write("Validator encountered a Runtime Error:\n")
-        sys.stderr.write(str(rre.message))
-        sys.stderr.write("\nIf you believe this is a bug in pyshacl, open an Issue on the pyshacl github page.\n")
-        exit_code = 2
-    except NotImplementedError as nie:
-        sys.stderr.write("Validator feature is not implemented:\n")
-        if len(nie.args) > 0:
-            sys.stderr.write(str(nie.args[0]))
-        else:
-            sys.stderr.write("No message provided.")
-        sys.stderr.write("\nIf your use-case requires this feature, open an Issue on the pyshacl github page.\n")
-        exit_code = 3
-    except RuntimeError as re:
-        import traceback
-
-        traceback.print_tb(re.__traceback__)
-        sys.stderr.write(
-            "\n\nValidator encountered a Runtime Error. Please report this to the PySHACL issue tracker.\n"
-        )
-        exit_code = 2
+    except (
+        ValidationFailure,
+        ShapeLoadError,
+        ConstraintLoadError,
+        RuleLoadError,
+        ReportableRuntimeError,
+        NotImplementedError,
+        RuntimeError,
+    ) as exc:
+        exit_code = _handle_cli_exception(exc, args)
     finally:
-        for data_file in data_files:
-            try:
-                data_file.close()
-            except Exception as e:
-                sys.stderr.write("Error closing data file:\n")
-                sys.stderr.write(str(e))
+        _close_data_files(data_files)
         if exit_code is not None:
             sys.exit(exit_code)
     if args.validate_each:
         all_conform = True
+        error_exit_code = 0
         for source_key, (is_conform, v_graph, v_text) in results.items():
             args.output.write(f"=== Validation result for {source_key} ===\n")
             if isinstance(v_graph, BaseException):
-                if isinstance(v_graph, ValidationFailure):
-                    args.output.write("Validator generated a Validation Failure result:\n")
-                    args.output.write(str(v_graph.message))
-                    args.output.write("\n")
-                    all_conform = False
-                    continue
-                raise v_graph
+                exc_code = _handle_cli_exception(v_graph, args)
+                error_exit_code = max(error_exit_code, exc_code)
+                all_conform = False
+                continue
             write_validation_output(args, is_conform, v_graph, v_text)
             args.output.write("\n")
             if not is_conform:
                 all_conform = False
         args.output.close()
+        if error_exit_code:
+            sys.exit(error_exit_code)
         sys.exit(0 if all_conform else 1)
     write_validation_output(args, is_conform, v_graph, v_text)
     args.output.close()
@@ -456,13 +480,13 @@ def write_validation_output(args, is_conform: bool, v_graph, v_text: str) -> Non
                 t2.add_row(
                     [
                         i + 1,
-                        r[SH.resultSeverity],
-                        r[SH.focusNode],
-                        r[SH.resultPath] if r.get(SH.resultPath) is not None else '-',
-                        r[SH.resultMessage] if r.get(SH.resultMessage) is not None else '-',
-                        r[SH.sourceConstraintComponent],
-                        r[SH.sourceShape],
-                        r[SH.value] if r.get(SH.value) is not None else '-',
+                        r.get(SH.resultSeverity, '-'),
+                        r.get(SH.focusNode, '-'),
+                        r.get(SH.resultPath, '-'),
+                        r.get(SH.resultMessage, '-'),
+                        r.get(SH.sourceConstraintComponent, '-'),
+                        r.get(SH.sourceShape, '-'),
+                        r.get(SH.value, '-'),
                     ]
                 )
                 t2.add_row(['', '', '', '', '', '', '', ''])
