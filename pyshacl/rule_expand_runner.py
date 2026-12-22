@@ -76,6 +76,7 @@ class RuleExpandRunner(PySHACLRunType):
                 shacl_graph = data_graph.clone(identifier='shacl')
         assert isinstance(shacl_graph, rdflib.Graph), "shacl_graph must be a rdflib Graph object"
         self.shacl_graph = ShapesGraph(shacl_graph, self.debug, self.logger)  # type: ShapesGraph
+        self.shacl_graph.enable_advanced()
 
         if options['use_js']:
             is_js_installed = check_extra_installed('js')
@@ -232,7 +233,7 @@ class RuleExpandRunner(PySHACLRunType):
         gathered_functions = gather_functions(executor, self.shacl_graph)
         gathered_rules = gather_rules(executor, self.shacl_graph, from_shapes=gather_from_shapes)
 
-        for s in shapes:
+        for s in self.shacl_graph.shapes:
             s.set_advanced(True)
         apply_target_types(target_types)
         if self._target_graph.is_multigraph():

@@ -1,6 +1,7 @@
 import itertools
 import operator
-from typing import TYPE_CHECKING, List, Set, Union
+from dataclasses import replace
+from typing import TYPE_CHECKING, List, Optional, Set, Union
 from warnings import warn
 
 import rdflib
@@ -22,6 +23,7 @@ from pyshacl.consts import (
     SH_zeroOrOnePath,
 )
 from pyshacl.errors import ReportableRuntimeError, ShapeLoadError
+from pyshacl.pytypes import SHACLExecutor
 
 if TYPE_CHECKING:
     from pyshacl.pytypes import GraphLike, RDFNode
@@ -156,7 +158,13 @@ def value_nodes_from_path(sg, focus, path_val, target_graph, inverse: bool = Fal
 
 
 def nodes_from_node_expression(
-    expr, focus_node, data_graph: 'GraphLike', sg: 'ShapesGraph', recurse_depth=0
+    expr,
+    focus_node,
+    data_graph: 'GraphLike',
+    sg: 'ShapesGraph',
+    recurse_depth=0,
+    executor: Optional[SHACLExecutor] = None,
+    _evaluation_path: Optional[List] = None,
 ) -> Union[Set[Union['RDFNode', None]], List[Union['RDFNode', None]]]:
     # https://www.w3.org/TR/shacl-af/#node-expressions
     if expr == SH_this:
@@ -176,7 +184,15 @@ def nodes_from_node_expression(
             parts = list(sg.graph.items(union_list))
             all_nodes: Set[Union['RDFNode', None]] = set()
             for p in parts:
-                new_parts = nodes_from_node_expression(p, focus_node, data_graph, sg, recurse_depth=recurse_depth + 1)
+                new_parts = nodes_from_node_expression(
+                    p,
+                    focus_node,
+                    data_graph,
+                    sg,
+                    recurse_depth=recurse_depth + 1,
+                    executor=executor,
+                    _evaluation_path=_evaluation_path,
+                )
                 all_nodes = all_nodes.union(new_parts)
             return all_nodes
         if len(intersections):
@@ -185,7 +201,15 @@ def nodes_from_node_expression(
             inter_nodes: Set[Union['RDFNode', None]] = set()
             new = True
             for p in parts:
-                new_parts = nodes_from_node_expression(p, focus_node, data_graph, sg, recurse_depth=recurse_depth + 1)
+                new_parts = nodes_from_node_expression(
+                    p,
+                    focus_node,
+                    data_graph,
+                    sg,
+                    recurse_depth=recurse_depth + 1,
+                    executor=executor,
+                    _evaluation_path=_evaluation_path,
+                )
                 if new is True:
                     inter_nodes = set(iter(new_parts))
                     new = False
@@ -201,21 +225,48 @@ def nodes_from_node_expression(
             return path_results
         filter_shapes = set(sg.objects(expr, SH_filterShape))
         nodes_nodes = set(sg.objects(expr, SH_nodes))
-        if len(filter_shapes) > 0:  # pragma: no cover
-            # Note: There's no tests for this whole filterShapes feature!
+        if len(filter_shapes) > 0:
             if len(nodes_nodes) > 1:
                 warn(Warning("More than one sh:nodes found. Using the first one."))
             elif len(nodes_nodes) < 1:
                 raise ReportableRuntimeError("The Node FilterShape {} does not have sh:nodes.".format(expr))
-            filter_shape = next(iter(filter_shapes))
-            filter_shape = sg.lookup_shape_from_node(filter_shape)
+            filter_shape_node = next(iter(filter_shapes))
+            if not isinstance(filter_shape_node, (rdflib.BNode, rdflib.URIRef)):
+                raise ShapeLoadError(
+                    "A sh:filterShape value must be an IRI or blank node.",
+                    "https://www.w3.org/TR/shacl-af/#filterShape",
+                )
+            try:
+                filter_shape = sg.lookup_shape_from_node(filter_shape_node)
+            except (AttributeError, KeyError):
+                raise ShapeLoadError(
+                    "Shape pointed to by sh:filterShape does not exist or is not a well-formed SHACL Shape.",
+                    "https://www.w3.org/TR/shacl-af/#filterShape",
+                )
             nodes_expr = next(iter(nodes_nodes))
             to_filter = nodes_from_node_expression(
-                nodes_expr, focus_node, data_graph, sg, recurse_depth=recurse_depth + 1
+                nodes_expr,
+                focus_node,
+                data_graph,
+                sg,
+                recurse_depth=recurse_depth + 1,
+                executor=executor,
+                _evaluation_path=_evaluation_path,
             )
-            passes = set()
+            if executor is None:
+                active_executor = SHACLExecutor(validator=None, advanced_mode=True)
+            elif executor.focus_nodes:
+                active_executor = replace(executor, focus_nodes=None)
+            else:
+                active_executor = executor
+            passes: Set[Union['RDFNode', None]] = set()
             for n in to_filter:
-                conforms, reports = filter_shape.validate(data_graph, n)
+                if n is None:
+                    continue
+                eval_path = None if _evaluation_path is None else _evaluation_path[:]
+                conforms, reports = filter_shape.validate(
+                    active_executor, data_graph, focus=n, _evaluation_path=eval_path
+                )
                 if conforms:
                     passes.add(n)
             return passes
@@ -245,7 +296,15 @@ def nodes_from_node_expression(
             )
         argslist_parts = list(sg.graph.items(fnargslist))
         args_sets: List[Union[List[Union['RDFNode', None]], Set[Union['RDFNode', None]]]] = [
-            nodes_from_node_expression(p, focus_node, data_graph, sg, recurse_depth=recurse_depth + 1)
+            nodes_from_node_expression(
+                p,
+                focus_node,
+                data_graph,
+                sg,
+                recurse_depth=recurse_depth + 1,
+                executor=executor,
+                _evaluation_path=_evaluation_path,
+            )
             for p in argslist_parts
         ]
         num_args_sets = len(args_sets)
