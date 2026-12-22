@@ -48,8 +48,24 @@ class SHACLRule(object):
         self.node = rule_node
         self.iterate = iterate
 
-        deactivated_nodes = list(self.shape.sg.objects(self.node, SH_deactivated))
-        self._deactivated = len(deactivated_nodes) > 0 and bool(deactivated_nodes[0])
+        deactivated_nodes = set(self.shape.sg.objects(self.node, SH_deactivated))
+        if len(deactivated_nodes) > 1:
+            raise RuleLoadError(
+                "A SHACL Rule cannot have more than one sh:deactivated predicate.",
+                "https://www.w3.org/TR/shacl/#deactivated",
+            )
+        elif len(deactivated_nodes) < 1:
+            self._deactivated = False
+        else:
+            d = next(iter(deactivated_nodes))
+            if not (
+                isinstance(d, Literal) and getattr(d, "ill_typed", None) is not True and isinstance(d.value, bool)
+            ):
+                raise RuleLoadError(
+                    "The value of sh:deactivated predicate on a SHACL Rule must be a boolean Literal.",
+                    "https://www.w3.org/TR/shacl/#deactivated",
+                )
+            self._deactivated = bool(d.value)
 
     @property
     def deactivated(self):
