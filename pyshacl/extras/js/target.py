@@ -4,7 +4,7 @@ import typing
 from typing import Dict, List
 from warnings import warn
 
-from rdflib import URIRef
+from rdflib import BNode, Literal, URIRef
 
 from pyshacl.consts import SH_JSTargetType
 from pyshacl.errors import ShapeLoadError
@@ -24,7 +24,10 @@ class JSTarget(JSExecutable):
 
     def find_targets(self, data_graph):
         results = self.execute(data_graph, {}, mode='target')
-        return [u for u in results['_result'] if isinstance(u, URIRef)]
+        res = results['_result']
+        if not res:
+            return []
+        return [u for u in res if isinstance(u, (URIRef, BNode, Literal))]
 
 
 class BoundJSTargetType(BoundSHACLTargetType):
@@ -59,7 +62,10 @@ class BoundJSTargetType(BoundSHACLTargetType):
 
     def find_targets(self, data_graph):
         results = self.target_type.js_exe.execute(data_graph, self.params_kv, mode='target')
-        return [u for u in results['_result'] if isinstance(u, URIRef)]
+        res = results['_result']
+        if not res:
+            return []
+        return [u for u in res if isinstance(u, (URIRef, BNode, Literal))]
 
 
 class JSTargetType(SHACLTargetType):
