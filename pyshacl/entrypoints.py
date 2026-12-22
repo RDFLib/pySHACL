@@ -20,12 +20,12 @@ from .rule_expand_runner import RuleExpandRunner
 from .validator import Validator, assign_baked_in
 from .validator_conformance import check_dash_result
 
-DataGraphInput = Union[DataGraph, GraphLike, BufferedIOBase, TextIOBase, str, bytes]
+DataGraphInput = Union[DataGraph, GraphLike, BufferedIOBase, TextIOBase, os.PathLike, str, bytes]
 MultiDataGraphInput = Sequence[DataGraphInput]
 
 
 def _is_multi_data_graph_input(data_graph: object) -> bool:
-    if isinstance(data_graph, (str, bytes, DataGraph, BufferedIOBase, TextIOBase, Graph, Dataset)):
+    if isinstance(data_graph, (str, bytes, os.PathLike, DataGraph, BufferedIOBase, TextIOBase, Graph, Dataset)):
         return False
     return isinstance(data_graph, (tuple, list, set, frozenset, Sequence))
 
@@ -144,7 +144,7 @@ def validate(
     do_owl_imports = kwargs.pop('do_owl_imports', False)
     data_graph_format = kwargs.pop('data_graph_format', None)
 
-    if isinstance(data_graph, (str, bytes, BufferedIOBase, TextIOBase)):
+    if isinstance(data_graph, (str, bytes, os.PathLike, BufferedIOBase, TextIOBase)):
         # DataGraph is passed in as Text. It is not an rdflib.Graph
         # That means we load it into an ephemeral graph at runtime
         # that means we don't need to make a copy to prevent polluting it.
@@ -338,7 +338,7 @@ def with_metashacl_shacl_graph_cache(f):
 
 
 @with_metashacl_shacl_graph_cache
-def meta_validate(shacl_graph: Union[GraphLike, str], inference: Optional[str] = 'rdfs', **kwargs):
+def meta_validate(shacl_graph: Union[GraphLike, os.PathLike, str], inference: Optional[str] = 'rdfs', **kwargs):
     shacl_shacl_graph = meta_validate.graph_cache
     shacl_graph = load_from_source(shacl_graph, rdf_format=kwargs.pop('shacl_graph_format', None), multigraph=True)
     _ = kwargs.pop('meta_shacl', None)
@@ -360,10 +360,10 @@ def make_default_logger(
 
 
 def shacl_rules(
-    data_graph: Union[GraphLike, BufferedIOBase, TextIOBase, str, bytes],
+    data_graph: Union[GraphLike, BufferedIOBase, TextIOBase, os.PathLike, str, bytes],
     *args,
-    shacl_graph: Optional[Union[GraphLike, BufferedIOBase, TextIOBase, str, bytes]] = None,
-    ont_graph: Optional[Union[GraphLike, BufferedIOBase, TextIOBase, str, bytes]] = None,
+    shacl_graph: Optional[Union[GraphLike, BufferedIOBase, TextIOBase, os.PathLike, str, bytes]] = None,
+    ont_graph: Optional[Union[GraphLike, BufferedIOBase, TextIOBase, os.PathLike, str, bytes]] = None,
     inference: Optional[str] = None,
     inplace: Optional[bool] = False,
     focus_nodes: Optional[List[Union[str, URIRef]]] = None,
@@ -400,7 +400,7 @@ def shacl_rules(
     data_graph_format = kwargs.pop('data_graph_format', None)
     if kwargs.get('sparql_mode', None):
         raise ReportableRuntimeError("The SHACL Rules expander cannot be used in SPARQL Remote Graph Mode.")
-    if isinstance(data_graph, (str, bytes, BufferedIOBase, TextIOBase)):
+    if isinstance(data_graph, (str, bytes, os.PathLike, BufferedIOBase, TextIOBase)):
         # DataGraph is passed in as Text. It is not a rdflib.Graph
         # That means we load it into an ephemeral graph at runtime
         # that means we don't need to make a copy to prevent polluting it.
@@ -462,8 +462,8 @@ def shacl_rules(
             return error
         else:
             g = Graph()
-            g.add((URIRef("<urn:rdflib:pyshacl:shacl-rules-error>"), RDF_type, SH.ValidationFailure))
-            g.add((URIRef("<urn:rdflib:pyshacl:shacl-rules-error>"), SH.message, Literal(error)))
+            g.add((URIRef("urn:rdflib:pyshacl:shacl-rules-error"), RDF_type, SH.ValidationFailure))
+            g.add((URIRef("urn:rdflib:pyshacl:shacl-rules-error"), SH.message, Literal(error)))
             return g
     if serialize_expanded_graph:
         guess_format = "trig" if isinstance(expanded_graph, Dataset) else "turtle"
