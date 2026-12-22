@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 #
-from functools import wraps
-from typing import Iterator, List, Optional, Tuple, Union, cast
+from typing import Dict, Iterator, List, Optional, Tuple, Union, cast
 
 import rdflib
 from rdflib.namespace import NamespaceManager
@@ -11,46 +10,35 @@ from .consts import OWL, SH, RDF_first, RDFNode
 OWLsameAs = OWL.sameAs
 
 
-def with_dict_cache(f):
-    @wraps(f)
-    def wrapped(*args, **kwargs):
-        dict_cache = getattr(wrapped, "dict_cache", None)
-        assert dict_cache is not None
-        return f(*args, **kwargs)
-
-    dict_cache = getattr(wrapped, "dict_cache", None)
-    if dict_cache is None:
-        dict_cache = {}
-        setattr(wrapped, "dict_cache", dict_cache)
-    return wrapped
-
-
-@with_dict_cache
 def stringify_blank_node(
-    graph: rdflib.Graph, bnode: rdflib.BNode, ns_manager: Optional[NamespaceManager] = None, recursion: int = 0
-):
+    graph: rdflib.Graph,
+    bnode: rdflib.BNode,
+    ns_manager: Optional[NamespaceManager] = None,
+    recursion: int = 0,
+    _cache: Optional[Dict[Tuple[int, str], str]] = None,
+) -> str:
     if isinstance(graph, rdflib.Dataset):
         raise RuntimeError("Can only stringify a blank node when graph is a rdflib.Graph")
     assert isinstance(graph, rdflib.Graph)
     assert isinstance(bnode, rdflib.BNode)
     if recursion >= 12:
         return "<http://recursion.too.deep>"
-    stringed_cache_key = id(graph), str(bnode)
+    if _cache is None:
+        _cache = {}
+    stringed_cache_key = (id(graph), str(bnode))
 
-    try:
-        cached = stringify_blank_node.dict_cache[stringed_cache_key]
+    cached = _cache.get(stringed_cache_key)
+    if cached is not None:
         return cached
-    except LookupError:
-        pass
     if ns_manager is None:  # pragma: no cover
         ns_manager = graph.namespace_manager
         ns_manager.bind("sh", SH)
 
     def stringify_list(node: rdflib.BNode) -> str:
-        nonlocal graph, ns_manager, recursion
+        nonlocal graph, ns_manager, recursion, _cache
         item_texts: List[str] = []
         for item in iter(graph.items(node)):
-            item_text = stringify_node(graph, item, ns_manager=ns_manager, recursion=recursion + 1)
+            item_text = stringify_node(graph, item, ns_manager=ns_manager, recursion=recursion + 1, _cache=_cache)
             item_texts.append(item_text)
         # item_texts.sort()  ## Don't sort, to preserve list order
         return "( {} )".format(" ".join(item_texts))
@@ -75,7 +63,7 @@ def stringify_blank_node(
                 # Avoid a crazy owl:sameAs recursion with self.
                 o_texts.append("<self>")
             else:
-                o_text = stringify_node(graph, o, ns_manager=ns_manager, recursion=recursion + 1)
+                o_text = stringify_node(graph, o, ns_manager=ns_manager, recursion=recursion + 1, _cache=_cache)
                 o_texts.append(o_text)
         if len(o_texts) > 1:
             o_texts.sort()
@@ -90,7 +78,7 @@ def stringify_blank_node(
         _p, _o = next(iter(p_string_map.items()))
         blank_string = "{} {}".format(_p, _o)
     blank_string = "[ {} ]".format(blank_string)
-    stringify_blank_node.dict_cache[stringed_cache_key] = blank_string
+    _cache[stringed_cache_key] = blank_string
     return blank_string
 
 
@@ -160,6 +148,7 @@ def stringify_node(
     node: RDFNode,
     ns_manager: Optional[Union[NamespaceManager, rdflib.Graph]] = None,
     recursion: int = 0,
+    _cache: Optional[Dict[Tuple[int, str], str]] = None,
 ) -> str:
     if ns_manager is None:
         ns_manager = graph.namespace_manager
@@ -172,9 +161,14 @@ def stringify_node(
     if isinstance(node, rdflib.Literal):
         return stringify_literal(graph, node, ns_manager=ns_manager)
     if isinstance(node, rdflib.BNode):
+        if _cache is None:
+            _cache = {}
         if isinstance(graph, rdflib.Dataset):
-            graph = find_node_named_graph(graph, node)
-        return stringify_blank_node(graph, node, ns_manager=ns_manager, recursion=recursion + 1)
+            try:
+                graph = find_node_named_graph(graph, node)
+            except LookupError:
+                return "[ ]"
+        return stringify_blank_node(graph, node, ns_manager=ns_manager, recursion=recursion + 1, _cache=_cache)
     if isinstance(node, rdflib.URIRef):
         try:
             node_string = node.n3(namespace_manager=ns_manager)
