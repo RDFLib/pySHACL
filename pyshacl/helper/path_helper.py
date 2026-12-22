@@ -1,4 +1,5 @@
-from typing import TYPE_CHECKING, Dict, Union
+import re
+from typing import TYPE_CHECKING, Dict, Optional, Tuple, Union
 
 import rdflib
 
@@ -7,6 +8,36 @@ from pyshacl.errors import ReportableRuntimeError
 
 if TYPE_CHECKING:
     from pyshacl.shape import ShapesGraph
+
+_SIMPLE_PN_LOCAL_RE = re.compile(r"^[A-Za-z0-9_](?:[A-Za-z0-9_\-\.]*[A-Za-z0-9_\-])?\Z")
+
+
+def _is_parenthesized(path_string: str) -> bool:
+    if not (path_string.startswith("(") and path_string.endswith(")")):
+        return False
+    depth = 0
+    in_iri = False
+    for i, ch in enumerate(path_string):
+        if ch == "<":
+            in_iri = True
+        elif ch == ">":
+            in_iri = False
+        elif not in_iri:
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0 and i < len(path_string) - 1:
+                    return False
+    return depth == 0
+
+
+def _parenthesize_compound_operand(operand_node, operand_string: str) -> str:
+    if isinstance(operand_node, rdflib.URIRef):
+        return operand_string
+    if _is_parenthesized(operand_string):
+        return operand_string
+    return f"({operand_string})"
 
 
 def shacl_path_to_sparql_path(
@@ -28,10 +59,16 @@ def shacl_path_to_sparql_path(
     if isinstance(path_node, rdflib.URIRef):
         string_uri = str(path_node)
         if prefixes is not None and len(prefixes) > 0:
+            best_match: Optional[Tuple[int, str, str]] = None
             for p, ns in prefixes.items():
-                if string_uri.startswith(ns):
-                    string_uri = ':'.join([p, string_uri.replace(ns, '')])
-                    return string_uri
+                ns_str = str(ns)
+                if ns_str and string_uri.startswith(ns_str):
+                    if best_match is None or len(ns_str) > best_match[0]:
+                        best_match = (len(ns_str), str(p), string_uri[len(ns_str) :])
+            if best_match is not None:
+                _, best_prefix, local = best_match
+                if local == "" or _SIMPLE_PN_LOCAL_RE.fullmatch(local):
+                    return f"{best_prefix}:{local}"
         return f"<{string_uri}>"
     elif isinstance(path_node, rdflib.Literal):
         raise ReportableRuntimeError("Values of a property path cannot be a Literal.")
@@ -60,6 +97,7 @@ def shacl_path_to_sparql_path(
         inverse_path_string = shacl_path_to_sparql_path(
             shapes_graph, inverse_path, prefixes=prefixes, recursion=recursion + 1
         )
+        inverse_path_string = _parenthesize_compound_operand(inverse_path, inverse_path_string)
         return f"^{inverse_path_string}"
 
     find_alternatives = set(shapes_graph.objects(path_node, SH_alternativePath))
@@ -83,6 +121,7 @@ def shacl_path_to_sparql_path(
         zom_path_string = shacl_path_to_sparql_path(
             shapes_graph, zero_or_more_path, prefixes=prefixes, recursion=recursion + 1
         )
+        zom_path_string = _parenthesize_compound_operand(zero_or_more_path, zom_path_string)
         return f"{zom_path_string}*"
 
     find_zero_or_one = set(shapes_graph.objects(path_node, SH_zeroOrOnePath))
@@ -91,6 +130,7 @@ def shacl_path_to_sparql_path(
         zoo_path_string = shacl_path_to_sparql_path(
             shapes_graph, zero_or_one_path, prefixes=prefixes, recursion=recursion + 1
         )
+        zoo_path_string = _parenthesize_compound_operand(zero_or_one_path, zoo_path_string)
         return f"{zoo_path_string}?"
 
     find_one_or_more = set(shapes_graph.objects(path_node, SH_oneOrMorePath))
@@ -99,6 +139,7 @@ def shacl_path_to_sparql_path(
         oom_path_string = shacl_path_to_sparql_path(
             shapes_graph, one_or_more_path, prefixes=prefixes, recursion=recursion + 1
         )
+        oom_path_string = _parenthesize_compound_operand(one_or_more_path, oom_path_string)
         return f"{oom_path_string}+"
 
     raise NotImplementedError("That path method to get value nodes of property shapes is not yet implemented.")
