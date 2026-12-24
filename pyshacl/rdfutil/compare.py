@@ -1,19 +1,54 @@
 # -*- coding: utf-8 -*-
 #
 import datetime
-from typing import List
+import decimal
+import math
+from typing import Any, Dict, List, Optional, Tuple
 
 import rdflib
+from rdflib import XSD
+from rdflib.xsd_datetime import Duration, parse_datetime
 
 from .consts import RDF_first, RDFS_Resource
 from .stringify import stringify_node
 
-# RDFLib 5.0+ has TOTAL_ORDER_CASTERS to force order on normally unorderable types,
-# like datetimes and times. We specifically _dont_ want that here when comparing literals.
-_FORCE_COMPARE_LITERAL_VALUE = [
-    datetime.datetime,
-    datetime.time,
-]
+_INTEGER_BOUNDS: Dict[rdflib.URIRef, Tuple[Optional[int], Optional[int]]] = {
+    XSD.integer: (None, None),
+    XSD.nonPositiveInteger: (None, 0),
+    XSD.negativeInteger: (None, -1),
+    XSD.nonNegativeInteger: (0, None),
+    XSD.positiveInteger: (1, None),
+    XSD.long: (-9223372036854775808, 9223372036854775807),
+    XSD.int: (-2147483648, 2147483647),
+    XSD.short: (-32768, 32767),
+    XSD.byte: (-128, 127),
+    XSD.unsignedLong: (0, 18446744073709551615),
+    XSD.unsignedInt: (0, 4294967295),
+    XSD.unsignedShort: (0, 65535),
+    XSD.unsignedByte: (0, 255),
+}
+
+_FLOAT_DATATYPES = frozenset((XSD.float, XSD.double))
+_NUMERIC_DATATYPES = frozenset(_INTEGER_BOUNDS) | _FLOAT_DATATYPES | frozenset((XSD.decimal,))
+
+_STRING_DATATYPES = frozenset(
+    (
+        None,
+        XSD.string,
+        XSD.normalizedString,
+        XSD.token,
+        XSD.language,
+        XSD.NMTOKEN,
+        XSD.Name,
+        XSD.NCName,
+        XSD.ID,
+        XSD.IDREF,
+        XSD.ENTITY,
+    )
+)
+
+_DATETIME_DATATYPES = frozenset((XSD.dateTime, XSD.dateTimeStamp))
+_ZERO_TIMEDELTA = datetime.timedelta(0)
 
 
 def compare_blank_node(graph1: rdflib.Graph, bnode1, graph2: rdflib.Graph, bnode2, recursion=0):
@@ -176,19 +211,117 @@ def compare_blank_node(graph1: rdflib.Graph, bnode1, graph2: rdflib.Graph, bnode
     return return_eq(bnode1_eq)
 
 
-def compare_literal(l1, l2):
-    if l1.eq(l2):
-        return 0
-    # If we are not equal, but didn't get TypeError not NotImplementedError
-    # then we know these are compatible/comparable datatypes already
-    if l1.value.__class__ in _FORCE_COMPARE_LITERAL_VALUE:
-        if l1.value == l2.value:
-            return 0
-        elif l1.value > l2.value:
-            return 1
-    elif l1 > l2:
+def _to_double(value: Any) -> float:
+    try:
+        return float(value)
+    except OverflowError:
+        return math.inf if value > 0 else -math.inf
+
+
+def _extract_numeric_value(lit: rdflib.Literal) -> Tuple[bool, Any]:
+    dt = lit.datatype
+    val = lit.value
+    if dt is not None and dt in _INTEGER_BOUNDS:
+        lo, hi = _INTEGER_BOUNDS[dt]
+        if type(val) is int and (lo is None or val >= lo) and (hi is None or val <= hi):
+            return True, val
+        return False, None
+    if dt == XSD.decimal:
+        if isinstance(val, decimal.Decimal):
+            return (True, val) if val.is_finite() else (False, None)
+        if getattr(lit, "ill_typed", None) is None and isinstance(val, (int, float)) and not isinstance(val, bool):
+            if isinstance(val, float) and (math.isnan(val) or math.isinf(val)):
+                return False, None
+            return True, decimal.Decimal(val) if isinstance(val, int) else decimal.Decimal(str(val))
+        return False, None
+    if isinstance(val, (int, float, decimal.Decimal)) and not isinstance(val, bool):
+        if isinstance(val, decimal.Decimal) and val.is_snan():
+            return False, None
+        return True, _to_double(val)
+    return False, None
+
+
+def _extract_datetime_value(lit: rdflib.Literal) -> Tuple[bool, Any]:
+    if lit.datatype == XSD.dateTime:
+        return (True, lit.value) if isinstance(lit.value, datetime.datetime) else (False, None)
+    lexical = str(lit)
+    if "T" not in lexical:
+        return False, None
+    try:
+        parsed = parse_datetime(lexical)
+    except (ValueError, TypeError):
+        return False, None
+    if isinstance(parsed, datetime.datetime) and parsed.tzinfo is not None:
+        return True, parsed
+    return False, None
+
+
+def _extract_year_month_months(val: Any) -> Tuple[bool, Any]:
+    if isinstance(val, Duration) and val.tdelta == _ZERO_TIMEDELTA:
+        return True, val.years * 12 + val.months
+    if isinstance(val, datetime.timedelta) and val == _ZERO_TIMEDELTA:
+        return True, 0
+    return False, None
+
+
+def _extract_ordered_value(lit: rdflib.Literal) -> Tuple[bool, Optional[str], Any]:
+    if getattr(lit, "ill_typed", False):
+        return True, None, None
+    if lit.language is not None:
+        return False, None, None
+    dt = lit.datatype
+    if dt in _NUMERIC_DATATYPES:
+        ok, val = _extract_numeric_value(lit)
+        return (False, "numeric", val) if ok else (True, None, None)
+    if dt in _STRING_DATATYPES:
+        return False, "string", str(lit)
+    if dt == XSD.anyURI:
+        return (False, "anyURI", str(lit)) if isinstance(lit.value, str) else (True, None, None)
+    if dt == XSD.boolean:
+        return (False, "boolean", lit.value) if isinstance(lit.value, bool) else (True, None, None)
+    if dt in _DATETIME_DATATYPES:
+        ok, val = _extract_datetime_value(lit)
+        return (False, "dateTime", val) if ok else (True, None, None)
+    if dt == XSD.date:
+        return (False, "date", lit.value) if type(lit.value) is datetime.date else (True, None, None)
+    if dt == XSD.time:
+        return (False, "time", lit.value) if isinstance(lit.value, datetime.time) else (True, None, None)
+    if dt == XSD.dayTimeDuration:
+        return (
+            (False, "dayTimeDuration", lit.value) if isinstance(lit.value, datetime.timedelta) else (True, None, None)
+        )
+    if dt == XSD.yearMonthDuration:
+        ok, val = _extract_year_month_months(lit.value)
+        return (False, "yearMonthDuration", val) if ok else (True, None, None)
+    return False, None, None
+
+
+def _is_ill_typed(lit: rdflib.Literal) -> bool:
+    return _extract_ordered_value(lit)[0]
+
+
+def compare_literal(l1: Any, l2: Any) -> int:
+    if not isinstance(l1, rdflib.Literal) or not isinstance(l2, rdflib.Literal):
+        raise TypeError(f"Cannot compare non-literal values {l1!r} and {l2!r}.")
+    ill1, fam1, v1 = _extract_ordered_value(l1)
+    ill2, fam2, v2 = _extract_ordered_value(l2)
+    if ill1 or ill2:
+        raise TypeError(f"Cannot compare ill-typed literals {l1!r} and {l2!r}.")
+    if fam1 is None or fam1 != fam2:
+        raise TypeError(f"Literals {l1!r} and {l2!r} are not comparable.")
+    if fam1 == "numeric":
+        if (isinstance(v1, float) and math.isnan(v1)) or (isinstance(v2, float) and math.isnan(v2)):
+            raise TypeError(f"Literals {l1!r} and {l2!r} are not comparable.")
+        if l1.datatype in _FLOAT_DATATYPES or l2.datatype in _FLOAT_DATATYPES:
+            v1 = _to_double(v1)
+            v2 = _to_double(v2)
+    if v1 > v2:
         return 1
-    return -1
+    if v1 < v2:
+        return -1
+    if v1 == v2:
+        return 0
+    raise TypeError(f"Literals {l1!r} and {l2!r} are not comparable.")
 
 
 def order_graph_literal(graph1: rdflib.Graph, lit1: rdflib.Literal, graph2: rdflib.Graph, lit2: rdflib.Literal):
@@ -196,11 +329,23 @@ def order_graph_literal(graph1: rdflib.Graph, lit1: rdflib.Literal, graph2: rdfl
         raise RuntimeError("Comparing ordered literals, graph1 and graph2 must must be RDFLib Graphs")
     if not isinstance(lit1, rdflib.Literal) or not isinstance(lit2, rdflib.Literal):
         raise RuntimeError("Comparing ordered literals, lit1 and lit2 must must be RDFLib Literals")
+    ill1 = _is_ill_typed(lit1)
+    ill2 = _is_ill_typed(lit2)
+    if ill1 != ill2:
+        return 1
+    if lit1 == lit2:
+        return 0
+    if ill1:
+        return 1
     try:
-        order = compare_literal(lit1, lit2)
+        if lit1.eq(lit2):
+            return 0
     except (TypeError, NotImplementedError):
-        order = 1  # 1 = not-equal
-    return order
+        pass
+    try:
+        return compare_literal(lit1, lit2)
+    except (TypeError, NotImplementedError):
+        return 1
 
 
 def compare_node(graph1: rdflib.Graph, node1, graph2: rdflib.Graph, node2, recursion=0):
