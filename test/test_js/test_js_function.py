@@ -1,4 +1,6 @@
-from rdflib import Graph
+import pytest
+from rdflib import XSD, Graph, Literal
+
 from pyshacl import validate
 
 shapes_graph = '''\
@@ -103,6 +105,15 @@ def test_js_function():
     g1 = Graph().parse(data=data_graph, format="turtle")
     conforms, result_graph, result_text = validate(g1, shacl_graph=s1, advanced=True, debug=True, js=True)
     assert not conforms
+
+
+@pytest.mark.parametrize("value", [True, False])
+@pytest.mark.parametrize("return_type", [None, XSD.boolean])
+def test_js_function_boolean_result(value, return_type):
+    from pyshacl.extras.js.context import SHACLJSContext
+
+    result = SHACLJSContext.build_results_as_shacl_function(value, return_type)
+    assert result == Literal(value)
 
 
 if __name__ == "__main__":
