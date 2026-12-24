@@ -811,6 +811,10 @@ if has_oxigraph:
             self, subject: Union[rdf_IdentifiedNode, rdf_Literal, None], unique: bool = False
         ) -> Generator[Tuple[rdf_IdentifiedNode, Union[rdf_IdentifiedNode, rdf_Literal]], None, None]:
             _s = to_ox(subject)
+            if isinstance(_s, ox_Literal):
+                # Oxigraph does not support Literal in the subject position
+                # Cannot yield any results
+                return
             if self.locked_context is not None:
                 for q in self.impl.quads_for_pattern(_s, None, None, self.locked_context):
                     _, p, o, _ = convert_quad_to_rdflib(q)
@@ -872,6 +876,10 @@ if has_oxigraph:
                     yield from self.objects(s, predicate, unique=unique)
                 return
             _s = to_ox(subject)
+            if isinstance(_s, ox_Literal):
+                # Oxigraph does not support Literal in the subject position
+                # Cannot yield any results
+                return
             _p = to_ox(predicate)
             if self.locked_context is not None:
                 for _, _, o, _ in self.impl.quads_for_pattern(_s, _p, None, self.locked_context):

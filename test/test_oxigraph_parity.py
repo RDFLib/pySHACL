@@ -8,10 +8,13 @@ Parity and performance regressions for validation against an Oxigraph-backed Dat
 2. Building a validation result must not compute len() of the whole data graph. The
    expressions `datagraph or sg` triggered DataGraph.__len__, which on Oxigraph is a
    COUNT query over the entire store, once per validation result.
+3. A literal value node reaching a node shape (as in invalid data) must not be passed to
+   Oxigraph as a subject, which it rejects. As in RDFLib, a literal has no triples, and the
+   shape is evaluated instead of crashing (https://github.com/RDFLib/pySHACL/issues/346).
 """
 
 import pytest
-from rdflib import XSD, Graph, Literal
+from rdflib import SH, XSD, Graph, Literal, Namespace
 
 import pyshacl
 from pyshacl.graph_abstraction import has_oxigraph
@@ -89,3 +92,78 @@ def test_validation_results_do_not_compute_data_graph_length(monkeypatch):
     conforms, results, _ = pyshacl.validate(_ox_store(bad), shacl_graph=shapes)
     assert not conforms
     assert calls == []
+
+
+EX = Namespace("http://example.org/")
+
+LITERAL_VALUE_DATA = """\
+@prefix ex: <http://example.org/> .
+
+ex:a a ex:Thing ; ex:part 42 .
+"""
+
+# Reading ex:name of the literal 42 calls objects() with a literal subject
+PART_WITH_NAME_SHAPES = """\
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix ex: <http://example.org/> .
+
+ex:ThingShape a sh:NodeShape ;
+    sh:targetClass ex:Thing ;
+    sh:property [
+        sh:path ex:part ;
+        sh:node ex:PartShape ;
+    ] .
+
+ex:PartShape a sh:NodeShape ;
+    sh:property [
+        sh:path ex:name ;
+        sh:minCount 1 ;
+    ] .
+"""
+
+# Checking that the literal 42 has no other properties calls predicate_objects() with a
+# literal subject. A literal has none, so it conforms to the closed shape.
+CLOSED_PART_SHAPES = """\
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix ex: <http://example.org/> .
+
+ex:ThingShape a sh:NodeShape ;
+    sh:targetClass ex:Thing ;
+    sh:property [
+        sh:path ex:part ;
+        sh:node ex:PartShape ;
+    ] .
+
+ex:PartShape a sh:NodeShape ;
+    sh:closed true .
+"""
+
+
+def test_literal_value_node_objects_on_oxigraph():
+    shapes = Graph().parse(data=PART_WITH_NAME_SHAPES, format="turtle")
+    conforms, results, text = pyshacl.validate(_ox_store(LITERAL_VALUE_DATA), shacl_graph=shapes)
+    assert not conforms
+    found = {
+        (row.focus, row.path, row.component)
+        for row in results.query(
+            """
+            PREFIX sh: <http://www.w3.org/ns/shacl#>
+            SELECT ?focus ?path ?component WHERE {
+                ?r a sh:ValidationResult ;
+                    sh:focusNode ?focus ;
+                    sh:resultPath ?path ;
+                    sh:sourceConstraintComponent ?component .
+            }
+            """
+        )
+    }
+    assert found == {
+        (EX.a, EX.part, SH.NodeConstraintComponent),
+        (Literal(42), EX.name, SH.MinCountConstraintComponent),
+    }, text
+
+
+def test_literal_value_node_predicate_objects_on_oxigraph():
+    shapes = Graph().parse(data=CLOSED_PART_SHAPES, format="turtle")
+    conforms, _, text = pyshacl.validate(_ox_store(LITERAL_VALUE_DATA), shacl_graph=shapes)
+    assert conforms, text
