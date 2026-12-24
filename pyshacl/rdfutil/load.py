@@ -8,7 +8,7 @@ import sys
 from io import BufferedIOBase, BytesIO, TextIOBase, UnsupportedOperation
 from logging import WARNING, Logger, getLogger
 from pathlib import Path, PurePath
-from typing import IO, List, Optional, Union, cast
+from typing import IO, Any, Dict, List, Optional, Union, cast
 from urllib import request
 from urllib.error import HTTPError
 from urllib.parse import unquote_to_bytes
@@ -25,7 +25,7 @@ GraphLike = Union[rdflib.Dataset, rdflib.Graph]
 
 is_windows = platform.system() == "Windows"
 MAX_OWL_IMPORT_DEPTH = 3
-baked_in = {}
+baked_in: Dict[str, Any] = {}
 
 
 def path_from_uri(uri: Union[str, URIRef], relative_to: Union[PurePath, None] = None) -> Path:
@@ -155,7 +155,7 @@ def get_rdf_from_web(url: Union[URIRef, str]):
 
 
 def load_from_source(
-    source: Union[GraphLike, BufferedIOBase, TextIOBase, str, bytes],
+    source: Union[GraphLike, BufferedIOBase, TextIOBase, PurePath, os.PathLike, str, bytes],
     g: Optional[GraphLike] = None,
     rdf_format: Optional[str] = None,
     identifier: Optional[Union[URIRef, str]] = None,
@@ -231,6 +231,14 @@ def load_from_source(
             open_source = source
             source_was_open = True
 
+    elif isinstance(source, (PurePath, os.PathLike)):
+        fspath = os.fspath(source)
+        if isinstance(fspath, bytes):
+            fspath = os.fsdecode(fspath)
+        filename = str(Path(fspath))
+        if filename == "/dev/stdin":
+            _maybe_id = "/dev/stdin"
+        source_as_filename = filename
     elif isinstance(source, str):
         if source == "stdin" or source == "-" or source == "/dev/stdin":
             _maybe_id = "/dev/stdin"
@@ -295,21 +303,13 @@ def load_from_source(
             elif len(source) < 140:
                 filename = source
                 source_as_filename = filename
-        if source_as_filename and filename:
-            pid = os.getpid()
-            fd0 = "/proc/{}/fd/0".format(str(pid))
-            if filename == "/dev/stdin" or filename == fd0:
-                source = source_as_file = open_source = cast(BufferedIOBase, sys.stdin.buffer)
-                source_was_open = True
-            else:
+            elif '\n' not in source and '\x00' not in source:
                 try:
-                    filename = os.readlink(filename)
-                    if filename == fd0 or filename == "/dev/stdin":
-                        source = source_as_file = open_source = cast(BufferedIOBase, sys.stdin.buffer)
-                        source_was_open = True
+                    if os.path.exists(source):
+                        filename = source
+                        source_as_filename = filename
                 except OSError:
                     pass
-
         if not source_as_file and not source_as_filename and not open_source and isinstance(source, str):
             # source is raw RDF data.
             source_as_bytes = source = source.encode('utf-8')
@@ -335,6 +335,23 @@ def load_from_source(
             source_as_bytes = source
     else:
         raise ValueError("Cannot determine the format of the input graph")
+    if source_as_filename and filename:
+        pid = os.getpid()
+        fd0 = "/proc/{}/fd/0".format(str(pid))
+        if filename == "/dev/stdin" or filename == fd0:
+            _maybe_id = _maybe_id or "/dev/stdin"
+            source = source_as_file = open_source = cast(BufferedIOBase, sys.stdin.buffer)
+            source_was_open = True
+        else:
+            try:
+                link_target = os.readlink(filename)
+                if link_target == fd0 or link_target == "/dev/stdin":
+                    filename = link_target
+                    _maybe_id = _maybe_id or "/dev/stdin"
+                    source = source_as_file = open_source = cast(BufferedIOBase, sys.stdin.buffer)
+                    source_was_open = True
+            except OSError:
+                pass
     if g is None:
         if source_is_graph:
             target_g: Union[rdflib.Graph, rdflib.Dataset] = source  # type: ignore
@@ -368,21 +385,22 @@ def load_from_source(
         target_g = g
 
     if filename and not rdf_format:
-        if filename.endswith('.ttl'):
+        filename_lower = filename.lower()
+        if filename_lower.endswith('.ttl'):
             rdf_format = rdf_format or 'turtle'
-        elif filename.endswith('.nt'):
+        elif filename_lower.endswith('.nt'):
             rdf_format = rdf_format or 'nt'
-        elif filename.endswith('.n3'):
+        elif filename_lower.endswith('.n3'):
             rdf_format = rdf_format or 'n3'
-        elif filename.endswith('.json'):
+        elif filename_lower.endswith('.json') or filename_lower.endswith('.jsonld'):
             rdf_format = rdf_format or 'json-ld'
-        elif filename.endswith('.nq') or filename.endswith('.nquads'):
+        elif filename_lower.endswith('.nq') or filename_lower.endswith('.nquads'):
             rdf_format = rdf_format or 'nquads'
-        elif filename.endswith('.trig'):
+        elif filename_lower.endswith('.trig'):
             rdf_format = rdf_format or 'trig'
-        elif filename.endswith('.xml') or filename.endswith('.rdf'):
+        elif filename_lower.endswith('.xml') or filename_lower.endswith('.rdf'):
             rdf_format = rdf_format or 'xml'
-        elif filename.endswith('.hext'):
+        elif filename_lower.endswith('.hext'):
             rdf_format = rdf_format or 'hext'
     if source_as_filename and filename is not None and not open_source:
         filename = str(Path(filename).resolve())
@@ -422,9 +440,10 @@ def load_from_source(
                     rdf_format = "xml"
                 if (
                     line.startswith(b"@prefix ")
-                    or line.startswith(b"PREFIX ")
+                    or line.startswith(b"prefix ")
                     or line.startswith(b"@base ")
-                    or line.startswith(b"# baseURI:")
+                    or line.startswith(b"base ")
+                    or line.startswith(b"# baseuri:")
                 ):
                     rdf_format = "turtle"
             try:
@@ -433,6 +452,8 @@ def load_from_source(
                 raise RuntimeError("Seek failed while identifying file type.")
             except ValueError:
                 raise RuntimeError("File closed while identifying file type.")
+            if rdf_format is None and filename and filename.lower().endswith('.owl'):
+                rdf_format = 'xml'
         if rdf_format == 'turtle' or rdf_format == 'n3':
             # SHACL Shapes files and Data files can have extra RDF Metadata in the
             # Top header block, including #BaseURI and #Prefix.
