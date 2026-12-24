@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 #
 import datetime
-from typing import List
+import re
+from typing import List, Optional, Tuple
 
 import rdflib
 
@@ -14,6 +15,103 @@ _FORCE_COMPARE_LITERAL_VALUE = [
     datetime.datetime,
     datetime.time,
 ]
+
+_XSD_GYEAR = rdflib.XSD.gYear
+_XSD_GYEARMONTH = rdflib.XSD.gYearMonth
+_XSD_GREGORIAN_TYPES = (_XSD_GYEAR, _XSD_GYEARMONTH)
+_YEAR_FRAG = r"(?P<year>-?(?:[1-9][0-9]{3,}|0[0-9]{3}))"
+_MONTH_FRAG = r"(?P<month>0[1-9]|1[0-2])"
+_TZ_FRAG = r"(?P<tz>Z|[+-](?:(?:0[0-9]|1[0-3]):[0-5][0-9]|14:00))"
+_GYEAR_RE = re.compile(rf"{_YEAR_FRAG}(?:{_TZ_FRAG})?")
+_GYEARMONTH_RE = re.compile(rf"{_YEAR_FRAG}-{_MONTH_FRAG}(?:{_TZ_FRAG})?")
+_DAYS_BEFORE_MONTH = (0, 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
+_MAX_TZ_OFFSET_MINUTES = 14 * 60
+
+
+def _is_leap_year(year: int) -> bool:
+    return (year % 4 == 0 and year % 100 != 0) or (year % 400 == 0)
+
+
+def _days_before_year(year: int) -> int:
+    # Number of days from 0000-01-01 to year-01-01 in the proleptic Gregorian calendar.
+    y = year - 1
+    leap_years = (y // 4) - (y // 100) + (y // 400) + 1
+    return year * 365 + leap_years
+
+
+def _parse_tz_offset_minutes(tz: Optional[str]) -> Optional[int]:
+    if tz is None:
+        return None
+    if tz == "Z":
+        return 0
+    sign = 1 if tz[0] == "+" else -1
+    hours = int(tz[1:3])
+    minutes = int(tz[4:6])
+    return sign * (hours * 60 + minutes)
+
+
+def _parse_gregorian_literal(lit: rdflib.Literal) -> Tuple[int, Optional[int]]:
+    lexical = str(lit)
+    if lit.datatype == _XSD_GYEAR:
+        match = _GYEAR_RE.fullmatch(lexical)
+        if match is None:
+            raise TypeError(f"Invalid xsd:gYear lexical form: {lexical!r}")
+        year = int(match.group("year"))
+        month = 1
+    elif lit.datatype == _XSD_GYEARMONTH:
+        match = _GYEARMONTH_RE.fullmatch(lexical)
+        if match is None:
+            raise TypeError(f"Invalid xsd:gYearMonth lexical form: {lexical!r}")
+        year = int(match.group("year"))
+        month = int(match.group("month"))
+    else:
+        raise TypeError(f"Unsupported Gregorian datatype: {lit.datatype}")
+
+    days = _days_before_year(year) + _DAYS_BEFORE_MONTH[month] + (1 if month > 2 and _is_leap_year(year) else 0)
+    local_minutes = days * 1440
+    tz_offset = _parse_tz_offset_minutes(match.group("tz"))
+    return local_minutes, tz_offset
+
+
+def _compare_gregorian_literal(l1: rdflib.Literal, l2: rdflib.Literal) -> int:
+    if l1.datatype != l2.datatype:
+        raise TypeError(f"Cannot compare literals of incompatible datatypes: {l1.datatype} and {l2.datatype}")
+    local1, tz1 = _parse_gregorian_literal(l1)
+    local2, tz2 = _parse_gregorian_literal(l2)
+
+    if tz1 is None and tz2 is None:
+        if local1 < local2:
+            return -1
+        if local1 > local2:
+            return 1
+        return 0
+
+    if tz1 is not None and tz2 is not None:
+        utc1 = local1 - tz1
+        utc2 = local2 - tz2
+        if utc1 < utc2:
+            return -1
+        if utc1 > utc2:
+            return 1
+        return 0
+
+    if tz1 is None:
+        a_min = local1 - _MAX_TZ_OFFSET_MINUTES
+        a_max = local1 + _MAX_TZ_OFFSET_MINUTES
+    else:
+        a_min = a_max = local1 - tz1
+
+    if tz2 is None:
+        b_min = local2 - _MAX_TZ_OFFSET_MINUTES
+        b_max = local2 + _MAX_TZ_OFFSET_MINUTES
+    else:
+        b_min = b_max = local2 - tz2
+
+    if a_max < b_min:
+        return -1
+    if a_min > b_max:
+        return 1
+    raise TypeError(f"Cannot determine order between timezoned and non-timezoned literals: {l1!r} and {l2!r}")
 
 
 def compare_blank_node(graph1: rdflib.Graph, bnode1, graph2: rdflib.Graph, bnode2, recursion=0):
@@ -177,6 +275,8 @@ def compare_blank_node(graph1: rdflib.Graph, bnode1, graph2: rdflib.Graph, bnode
 
 
 def compare_literal(l1, l2):
+    if l1.datatype in _XSD_GREGORIAN_TYPES or l2.datatype in _XSD_GREGORIAN_TYPES:
+        return _compare_gregorian_literal(l1, l2)
     if l1.eq(l2):
         return 0
     # If we are not equal, but didn't get TypeError not NotImplementedError
