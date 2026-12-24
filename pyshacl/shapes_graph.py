@@ -2,7 +2,7 @@
 import logging
 import warnings
 from threading import Lock
-from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Set, Union
 
 import rdflib
 
@@ -13,23 +13,35 @@ from .consts import (
     SH,
     OWL_Class,
     OWL_DatatypeProperty,
+    RDF_first,
     RDF_Property,
     RDF_type,
     RDFS_Class,
     RDFS_subClassOf,
+    SH_condition,
     SH_ConstraintComponent,
+    SH_filterShape,
+    SH_intersection,
     SH_node,
+    SH_nodes,
     SH_NodeShape,
+    SH_object,
     SH_path,
+    SH_predicate,
     SH_property,
     SH_PropertyShape,
+    SH_rule,
+    SH_subject,
     SH_targetClass,
     SH_targetNode,
     SH_targetObjectsOf,
     SH_targetSubjectsOf,
+    SH_union,
 )
 from .errors import ShapeLoadError
 from .shape import Shape
+
+SH_expression = SH.expression
 
 if TYPE_CHECKING:
     from .pytypes import RDFNode
@@ -68,6 +80,7 @@ class ShapesGraph(object):
         self._shacl_target_types: Dict[str, 'RDFNode'] = {}
         self._filtered_out_shapes: set = set()
         self._use_js = False
+        self._advanced = False
         self._add_system_triples()
 
     def enable_js(self):
@@ -76,6 +89,13 @@ class ShapesGraph(object):
     @property
     def js_enabled(self):
         return bool(self._use_js)
+
+    def enable_advanced(self):
+        self._advanced = True
+
+    @property
+    def advanced_enabled(self):
+        return bool(self._advanced)
 
     def _add_system_triples(self):
         if isinstance(self.graph, rdflib.Dataset):
@@ -273,8 +293,25 @@ class ShapesGraph(object):
         value_of_node = {o for s, o in g.subject_objects(SH_node)}
         value_of_not = {o for s, o in g.subject_objects(SH_not)}
         value_of_qvs = {o for s, o in g.subject_objects(SH_qualifiedValueShape)}
+        if self._advanced:
+            value_of_filter_shape = {
+                o for _s, o in g.subject_objects(SH_filterShape) if isinstance(o, (rdflib.BNode, rdflib.URIRef))
+            }
+            value_of_condition = set()
+            for _s, cond_obj in g.subject_objects(SH_condition):
+                if isinstance(cond_obj, (rdflib.BNode, rdflib.URIRef)) and (cond_obj, RDF_first, None) in g:
+                    for item in g.items(cond_obj):
+                        if isinstance(item, (rdflib.BNode, rdflib.URIRef)):
+                            value_of_condition.add(item)
+                elif isinstance(cond_obj, (rdflib.BNode, rdflib.URIRef)) and cond_obj != rdflib.RDF.nil:
+                    value_of_condition.add(cond_obj)
+        else:
+            value_of_filter_shape = set()
+            value_of_condition = set()
         value_of_shape_expecting = set(value_of_property).union(
-            set(value_of_node).union(set(value_of_not).union(set(value_of_qvs)))
+            set(value_of_node).union(
+                set(value_of_not).union(set(value_of_qvs).union(set(value_of_filter_shape).union(value_of_condition)))
+            )
         )
 
         value_of_and = {o for s, o in g.subject_objects(SH_and)}
@@ -367,6 +404,28 @@ class ShapesGraph(object):
         gathered_prop_shapes = set()
         found_prop_shapes_paths: Dict[Union[rdflib.URIRef, rdflib.BNode], Union[rdflib.URIRef, rdflib.BNode]] = dict()
 
+        def _collect_expr_filter_shapes(expr_node, visited_exprs: set) -> List[Union[rdflib.URIRef, rdflib.BNode]]:
+            found: List[Union[rdflib.URIRef, rdflib.BNode]] = []
+            if not isinstance(expr_node, rdflib.BNode) or expr_node in visited_exprs:
+                return found
+            visited_exprs.add(expr_node)
+            for fs in g.objects(expr_node, SH_filterShape):
+                if isinstance(fs, (rdflib.BNode, rdflib.URIRef)):
+                    found.append(fs)
+            for n_expr in g.objects(expr_node, SH_nodes):
+                found.extend(_collect_expr_filter_shapes(n_expr, visited_exprs))
+            for list_pred in (SH_union, SH_intersection):
+                for lst in g.objects(expr_node, list_pred):
+                    for item in g.items(lst):
+                        found.extend(_collect_expr_filter_shapes(item, visited_exprs))
+            for pred, obj in g.predicate_objects(expr_node):
+                if pred in (SH_filterShape, SH_nodes, SH_union, SH_intersection):
+                    continue
+                if isinstance(obj, (rdflib.BNode, rdflib.URIRef)) and (obj, RDF_first, None) in g:
+                    for item in g.items(obj):
+                        found.extend(_collect_expr_filter_shapes(item, visited_exprs))
+            return found
+
         def _gather_shapes(shapes_nodes: Sequence[Union[rdflib.URIRef, rdflib.BNode]], recurse_depth: int = 0):
             nonlocal gathered_node_shapes, gathered_prop_shapes, found_prop_shapes_paths
             if recurse_depth > 10:
@@ -374,8 +433,20 @@ class ShapesGraph(object):
                     "Specified shape has too many levels of attached bnodes.",
                     "https://www.w3.org/TR/shacl/#shapes-graph",
                 )
-            shape_expecting_preds = (SH_and, SH_not, SH_or, SH_xone, SH_property, SH_node, SH_qualifiedValueShape)
+            shape_expecting_preds: List[rdflib.URIRef] = [
+                SH_and,
+                SH_not,
+                SH_or,
+                SH_xone,
+                SH_property,
+                SH_node,
+                SH_qualifiedValueShape,
+            ]
+            if self._advanced:
+                shape_expecting_preds.extend((SH_filterShape, SH_condition))
             for s in shapes_nodes:
+                if s in gathered_node_shapes or s in gathered_prop_shapes:
+                    continue
                 all_po = list(g.predicate_objects(s))
                 if len(all_po) < 1:
                     if recurse_depth < 1:
@@ -384,7 +455,9 @@ class ShapesGraph(object):
                             "https://www.w3.org/TR/shacl/#shapes-graph",
                         )
                     else:
-                        return
+                        if isinstance(s, (rdflib.BNode, rdflib.URIRef)):
+                            gathered_node_shapes.add(s)
+                        continue
                 has_class = any(RDF_type == _p for _p, _o in all_po)
                 has_shape_expecting_p: Dict[rdflib.URIRef, bool] = {}
                 for _p in shape_expecting_preds:
@@ -426,7 +499,7 @@ class ShapesGraph(object):
                             gathered_prop_shapes.add(s)
                         else:
                             gathered_node_shapes.add(s)
-                _found_child_bnodes: List[rdflib.BNode] = []
+                _found_child_shapes: List[Union[rdflib.URIRef, rdflib.BNode]] = []
                 if has_shape_expecting_p:
                     for _p in has_shape_expecting_p.keys():
                         property_entries = list(g.objects(s, _p))
@@ -435,17 +508,45 @@ class ShapesGraph(object):
                                 # These are list-expecting variants of shape-expecting constraints.
                                 for item in g.items(p_e):
                                     if isinstance(item, rdflib.BNode):
-                                        _found_child_bnodes.append(item)
+                                        _found_child_shapes.append(item)
+                            elif _p == SH_condition:
+                                if isinstance(p_e, (rdflib.BNode, rdflib.URIRef)) and (p_e, RDF_first, None) in g:
+                                    for item in g.items(p_e):
+                                        if isinstance(item, (rdflib.BNode, rdflib.URIRef)):
+                                            _found_child_shapes.append(item)
+                                elif isinstance(p_e, (rdflib.BNode, rdflib.URIRef)) and p_e != rdflib.RDF.nil:
+                                    _found_child_shapes.append(p_e)
+                            elif _p == SH_filterShape:
+                                if isinstance(p_e, (rdflib.BNode, rdflib.URIRef)):
+                                    _found_child_shapes.append(p_e)
                             elif isinstance(p_e, rdflib.BNode):
-                                _found_child_bnodes.append(p_e)
-                if len(_found_child_bnodes) > 0:
-                    _gather_shapes(_found_child_bnodes, recurse_depth=recurse_depth + 1)
+                                _found_child_shapes.append(p_e)
+                if self._advanced:
+                    visited_exprs: set = set()
+                    for expr_node in g.objects(s, SH_expression):
+                        _found_child_shapes.extend(_collect_expr_filter_shapes(expr_node, visited_exprs))
+                    for rule_node in g.objects(s, SH_rule):
+                        for cond_obj in g.objects(rule_node, SH_condition):
+                            if (
+                                isinstance(cond_obj, (rdflib.BNode, rdflib.URIRef))
+                                and (cond_obj, RDF_first, None) in g
+                            ):
+                                for item in g.items(cond_obj):
+                                    if isinstance(item, (rdflib.BNode, rdflib.URIRef)):
+                                        _found_child_shapes.append(item)
+                            elif isinstance(cond_obj, (rdflib.BNode, rdflib.URIRef)) and cond_obj != rdflib.RDF.nil:
+                                _found_child_shapes.append(cond_obj)
+                        for expr_pred in (SH_subject, SH_predicate, SH_object):
+                            for expr_node in g.objects(rule_node, expr_pred):
+                                _found_child_shapes.extend(_collect_expr_filter_shapes(expr_node, visited_exprs))
+                if len(_found_child_shapes) > 0:
+                    _gather_shapes(_found_child_shapes, recurse_depth=recurse_depth + 1)
 
         _gather_shapes(shapes_list)
 
         allowed_shapes = set(gathered_node_shapes).union(set(gathered_prop_shapes))
         allowed_shape_uris = {s for s in allowed_shapes if isinstance(s, rdflib.URIRef)}
-        referenced_shape_uris = set()
+        referenced_shape_uris: Set[rdflib.URIRef] = set()
         for _p in (SH_property, SH_node, SH_not, SH_qualifiedValueShape):
             referenced_shape_uris.update(o for o in g.objects(None, _p) if isinstance(o, rdflib.URIRef))
         for _p in (SH_and, SH_or, SH_xone):
@@ -486,13 +587,13 @@ class ShapesGraph(object):
                         "https://www.w3.org/TR/shacl/#property-shapes",
                     )
                 else:
-                    _p = path_vals[0]
-                    if not isinstance(_p, (rdflib.BNode, rdflib.URIRef)):
+                    path_node = path_vals[0]
+                    if not isinstance(path_node, (rdflib.BNode, rdflib.URIRef)):
                         raise ShapeLoadError(
                             "Found a path property with a value that is not a URIRef or BNode.",
                             "https://www.w3.org/TR/shacl/#property-paths",
                         )
-                    found_prop_shapes_paths[s] = _p
+                    found_prop_shapes_paths[s] = path_node
 
         node_shape_count = 0
         property_shape_count = 0

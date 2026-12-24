@@ -90,6 +90,8 @@ class Validator(PySHACLRunType):
                 shacl_graph = data_graph.clone(identifier='shacl')
         assert isinstance(shacl_graph, rdflib.Graph), "shacl_graph must be a rdflib Graph object"
         self.shacl_graph = ShapesGraph(shacl_graph, self.debug, self.logger)
+        if options['advanced']:
+            self.shacl_graph.enable_advanced()
 
         if options['use_js']:
             if options['sparql_mode']:
@@ -303,7 +305,7 @@ class Validator(PySHACLRunType):
                 'functions': gather_functions(executor, self.shacl_graph),
                 'rules': gather_rules(executor, self.shacl_graph, from_shapes=gather_from_shapes),
             }
-            for s in shapes:
+            for s in self.shacl_graph.shapes:
                 s.set_advanced(True)
             apply_target_types(target_types)
         else:

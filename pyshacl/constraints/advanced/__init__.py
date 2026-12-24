@@ -58,37 +58,28 @@ class ExpressionConstraint(ConstraintComponent):
         reports = []
         non_conformant = False
         for n in self.expr_nodes:
-            _n, _r = self._evaluate_expression(data_graph, focus_value_nodes, n)
+            _n, _r = self._evaluate_expression(executor, data_graph, focus_value_nodes, n, _evaluation_path)
             non_conformant = non_conformant or _n
             reports.extend(_r)
         return (not non_conformant), reports
 
-    def _evaluate_expression(self, data_graph, f_v_dict, expr):
+    def _evaluate_expression(self, executor: SHACLExecutor, data_graph, f_v_dict, expr, _evaluation_path):
         reports = []
         non_conformant = False
-        messages = list(self.shape.sg.objects(expr, SH_message))
-        if len(messages):
-            messages = [next(iter(messages))]
-        else:
-            messages = None
+        raw_messages = list(self.shape.sg.objects(expr, SH_message))
+        messages = [next(iter(raw_messages))] if len(raw_messages) else None
         for f, value_nodes in f_v_dict.items():
             for v in value_nodes:
-                try:
-                    n_set = nodes_from_node_expression(expr, v, data_graph, self.shape.sg)
-                    if (
-                        isinstance(n_set, (list, set))
-                        and len(n_set) == 1
-                        and next(iter(n_set)) in (Literal(True), True)
-                    ):
-                        ...
-                    else:
-                        non_conformant = non_conformant or True
-                        reports.append(
-                            self.make_v_result(
-                                data_graph, f, value_node=v, source_constraint=expr, extra_messages=messages
-                            )
+                n_set = nodes_from_node_expression(
+                    expr, v, data_graph, self.shape.sg, executor=executor, _evaluation_path=_evaluation_path
+                )
+                if isinstance(n_set, (list, set)) and len(n_set) == 1 and next(iter(n_set)) in (Literal(True), True):
+                    ...
+                else:
+                    non_conformant = non_conformant or True
+                    reports.append(
+                        self.make_v_result(
+                            data_graph, f, value_node=v, source_constraint=expr, extra_messages=messages
                         )
-                except Exception as e:
-                    print(e)
-                    raise
+                    )
         return non_conformant, reports
