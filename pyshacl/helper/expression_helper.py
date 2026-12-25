@@ -44,36 +44,27 @@ def value_nodes_from_path(sg, focus, path_val, target_graph, inverse: bool = Fal
     # TODO, the path_val BNode must be value of exactly one sh:path subject in the SG.
     if recursion >= 10:
         raise ReportableRuntimeError("Path traversal depth is too much!")
-    find_list = set(sg.graph.objects(path_val, RDF.first))
-    if len(find_list) > 0:
-        first_node = next(iter(find_list))
-        rest_nodes = set(sg.graph.objects(path_val, RDF.rest))
-        go_deeper = True
-        if len(rest_nodes) < 1:
-            if recursion == 0:
-                raise ReportableRuntimeError("A list of SHACL Paths must contain at least two path items.")
-            else:
-                go_deeper = False
-        rest_node = next(iter(rest_nodes))
-        if rest_node == RDF.nil:
-            if recursion == 0:
-                raise ReportableRuntimeError("A list of SHACL Paths must contain at least two path items.")
-            else:
-                go_deeper = False
-        if go_deeper and inverse:
-            # Inverting a sequence reverses the order of its steps as well as their direction.
-            first_node, rest_node = rest_node, first_node
-        this_level_nodes = value_nodes_from_path(
-            sg, focus, first_node, target_graph, inverse=inverse, recursion=recursion + 1
+    try:
+        sequence_list = list(sg.graph.items(path_val))
+    except ValueError:
+        raise ShapeLoadError(
+            "A list of SHACL Paths must not contain a loop.",
+            "https://www.w3.org/TR/shacl/#property-paths",
         )
-        if not go_deeper:
-            return this_level_nodes
-        found_value_nodes = set()
-        for tln in iter(this_level_nodes):
-            value_nodes = value_nodes_from_path(
-                sg, tln, rest_node, target_graph, inverse=inverse, recursion=recursion + 1
-            )
-            found_value_nodes.update(value_nodes)
+    if len(sequence_list) > 0:
+        if len(sequence_list) < 2 and recursion == 0:
+            raise ReportableRuntimeError("A list of SHACL Paths must contain at least two path items.")
+        if inverse:
+            # Inverting a sequence reverses the order of its steps as well as their direction.
+            sequence_list.reverse()
+        found_value_nodes = {focus}
+        for step in sequence_list:
+            next_value_nodes = set()
+            for node in found_value_nodes:
+                next_value_nodes.update(
+                    value_nodes_from_path(sg, node, step, target_graph, inverse=inverse, recursion=recursion + 1)
+                )
+            found_value_nodes = next_value_nodes
         return found_value_nodes
 
     find_inverse = set(sg.graph.objects(path_val, SH_inversePath))
