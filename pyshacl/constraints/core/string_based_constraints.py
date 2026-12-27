@@ -420,15 +420,11 @@ class LanguageInConstraintComponent(StringBasedConstraintBase):
                 if isinstance(v, rdflib.Literal):
                     lang = v.language
                     if lang:
-                        if wildcard:
-                            flag = True
-                        elif str(lang).lower() in languages_need:
-                            flag = True
-                        else:
-                            lang_parts = str(lang).split('-')
-                            first_part = lang_parts[0]
-                            if str(first_part).lower() in languages_need:
-                                flag = True
+                        # Same as SPARQL langMatches: a range matches the whole tag, or its leading subtags
+                        low_lang = str(lang).lower()
+                        flag = wildcard or any(
+                            low_lang == need or low_lang.startswith(need + '-') for need in languages_need
+                        )
                 if not flag:
                     non_conformant = True
                     rept = self.make_v_result(target_graph, f, value_node=v)
